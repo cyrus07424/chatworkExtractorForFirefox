@@ -429,12 +429,111 @@
     return null;
   }
 
+  // ---------- 開始時オプションダイアログ (ページ内モーダル) ----------
+  const escapeHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function showOptionsDialog(rooms, defaults) {
+    return new Promise((resolve) => {
+      const oldModal = document.getElementById("__cwBackupModal");
+      if (oldModal) oldModal.remove();
+      const modal = document.createElement("div");
+      modal.id = "__cwBackupModal";
+      modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:2147483647;display:flex;align-items:center;justify-content:center;font-family:sans-serif;";
+      const roomRows = rooms.map((r, i) => {
+        const label = r.rid ? `${escapeHtml(r.name || "(名前不明)")} [rid=${r.rid}]` : `${escapeHtml(r.name || "(名前不明)")} [タブから開く]`;
+        return `<label style="display:block;padding:3px 4px;cursor:pointer" data-room-row data-name="${escapeHtml((r.name || "").toLowerCase())}"><input type="checkbox" data-room-check="${i}" checked> ${label}</label>`;
+      }).join("");
+      modal.innerHTML = `
+      <div style="background:#fff;color:#222;width:min(560px,94vw);max-height:88vh;overflow:auto;border-radius:10px;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.4)">
+        <div style="font-size:16px;font-weight:bold;margin-bottom:6px">Chatwork バックアップ設定</div>
+        <div style="font-size:12px;color:#666;margin-bottom:10px">バックアップするルームと収集オプションを選んで「開始」を押してください。過去ログは各ルームの最古まで自動で遡ります。</div>
+        <div style="font-weight:bold;margin:8px 0 4px">対象ルーム (${rooms.length}件)</div>
+        <input type="text" id="__cwRoomFilter" placeholder="ルーム名で絞り込み" style="width:100%;box-sizing:border-box;padding:6px;margin-bottom:6px">
+        <div style="margin-bottom:6px">
+          <button type="button" id="__cwAll" style="padding:4px 10px">全選択</button>
+          <button type="button" id="__cwNone" style="padding:4px 10px">全解除</button>
+          <button type="button" id="__cwVisibleOnly" style="padding:4px 10px">表示中のみ選択</button>
+        </div>
+        <div id="__cwRoomList" style="border:1px solid #ddd;border-radius:6px;max-height:180px;overflow:auto;padding:6px;font-size:13px">${roomRows || "ルームが見つかりません"}</div>
+        <div style="font-weight:bold;margin:12px 0 4px">収集オプション</div>
+        <div style="font-size:13px;display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center">
+          <label>添付ファイルをダウンロードする</label><input type="checkbox" id="__cwOptFiles" ${defaults.includeFiles !== false ? "checked" : ""}>
+          <label>メッセージのJSONも出力する</label><input type="checkbox" id="__cwOptJson" ${defaults.includeJson !== false ? "checked" : ""}>
+          <label>終了後に元のルームへ戻る</label><input type="checkbox" id="__cwOptRestore" ${defaults.restoreRoom !== false ? "checked" : ""}>
+          <label>スクロール後の待機 (ms)</label><input type="number" id="__cwOptWait" value="${defaults.waitMs || 900}" min="300" step="100" style="width:90px">
+          <label>新規が増えない回数で完了とみなす</label><input type="number" id="__cwOptStall" value="${defaults.noNewLimit || 3}" min="1" max="20" style="width:90px">
+          <label>最大ループ回数 (安全上限)</label><input type="number" id="__cwOptLoops" value="${defaults.maxLoops || 200}" min="5" style="width:90px">
+        </div>
+        <div id="__cwDlgError" style="color:#c00;font-size:12px;min-height:16px;margin-top:8px"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+          <button type="button" id="__cwCancel" style="padding:8px 16px">キャンセル</button>
+          <button type="button" id="__cwStart" style="padding:8px 16px;background:#2b7de9;color:#fff;border:none;border-radius:6px;font-weight:bold">この設定で開始</button>
+        </div>
+      </div>`;
+      document.documentElement.appendChild(modal);
+      const $ = (id) => modal.querySelector(id);
+      $("#__cwRoomFilter").addEventListener("input", (e) => {
+        const q = e.target.value.toLowerCase();
+        modal.querySelectorAll("[data-room-row]").forEach((row) => {
+          row.style.display = row.dataset.name.includes(q) ? "" : "none";
+        });
+      });
+      $("#__cwAll").addEventListener("click", () => modal.querySelectorAll("[data-room-check]").forEach((c) => { c.checked = true; }));
+      $("#__cwNone").addEventListener("click", () => modal.querySelectorAll("[data-room-check]").forEach((c) => { c.checked = false; }));
+      $("#__cwVisibleOnly").addEventListener("click", () => {
+        modal.querySelectorAll("[data-room-row]").forEach((row) => {
+          const c = row.querySelector("[data-room-check]");
+          if (c) c.checked = row.style.display !== "none";
+        });
+      });
+      const close = (val) => { modal.remove(); resolve(val); };
+      $("#__cwCancel").addEventListener("click", () => close(null));
+      modal.addEventListener("click", (e) => { if (e.target === modal) close(null); });
+      $("#__cwStart").addEventListener("click", () => {
+        const selected = [];
+        modal.querySelectorAll("[data-room-check]").forEach((c) => {
+          if (c.checked) selected.push(rooms[Number(c.dataset.roomCheck)]);
+        });
+        if (!selected.length) { $("#__cwDlgError").textContent = "ルームを1つ以上選択してください"; return; }
+        close({
+          rooms: selected,
+          options: {
+            includeFiles: $("#__cwOptFiles").checked,
+            includeJson: $("#__cwOptJson").checked,
+            restoreRoom: $("#__cwOptRestore").checked,
+            waitMs: Math.max(300, Number($("#__cwOptWait").value) || 900),
+            noNewLimit: Math.max(1, Number($("#__cwOptStall").value) || 3),
+            maxLoops: Math.max(5, Number($("#__cwOptLoops").value) || 200),
+          },
+        });
+      });
+    });
+  }
+
+  // ページ右下のランチャー (ポップアップを開かなくても開始できる)
+  function ensureLauncher() {
+    if (document.getElementById("__cwBackupLauncher")) return;
+    const btn = document.createElement("button");
+    btn.id = "__cwBackupLauncher";
+    btn.textContent = "CWバックアップ";
+    btn.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:2147483646;background:#2b7de9;color:#fff;border:none;border-radius:20px;padding:8px 14px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3);opacity:.92";
+    btn.addEventListener("click", async () => {
+      if (state.running) return;
+      const picked = await showOptionsDialog(listRooms(), {});
+      if (!picked) return;
+      runBackup(picked).catch((e) => logLine(`失敗: ${e.message}`));
+    });
+    document.documentElement.appendChild(btn);
+  }
+  ensureLauncher();
+
   // ---------- 全体実行 ----------
   async function runBackup(payload) {
     if (state.running) return { ok: false, error: "既に実行中です" };
     const rooms = payload.rooms || [];
     if (!rooms.length) return { ok: false, error: "対象ルームがありません" };
-    const options = Object.assign({ maxLoops: 200, noNewLimit: 3, waitMs: 900, includeFiles: true }, payload.options || {});
+    const options = Object.assign({ maxLoops: 200, noNewLimit: 3, waitMs: 900, includeFiles: true, includeJson: true, restoreRoom: true }, payload.options || {});
+    const startHash = location.hash;
 
     state.running = true;
     state.stopRequested = false;
@@ -470,7 +569,7 @@
           entry.files = result.files.length;
           const folder = `${rid}_${sanitizeName(result.roomTitle, `rid${rid}`)}`;
           zip.addFile(`${folder}/messages.csv`, crawledMessagesToCsv(result.messages));
-          zip.addFile(`${folder}/messages.json`, JSON.stringify(result.messages, null, 2));
+          if (options.includeJson) zip.addFile(`${folder}/messages.json`, JSON.stringify(result.messages, null, 2));
           await downloadDiscoveredFiles(zip, folder, result.files, options, " ");
           zip.addFile(`${folder}/files.csv`, discoveredFilesToCsv(result.files));
           logLine(`  完了: ${result.roomTitle} / ${result.messages.length}件`);
@@ -479,6 +578,11 @@
           logLine(`  [error] ${e.message}`);
         }
         summaryRows.push([entry.rid, entry.name, entry.messages, entry.files, entry.error || ""]);
+      }
+      if (options.restoreRoom && startHash && location.hash !== startHash) {
+        location.hash = startHash;
+        logLine("元のルームへ戻りました");
+        await sleep(800);
       }
       zip.addFile("rooms.csv", toCsv(summaryRows));
       zip.addFile("manifest.json", JSON.stringify(manifest, null, 2));
@@ -529,9 +633,16 @@
       return Promise.resolve({ ok: true });
     }
     if (message.type === "cw-backup-start") {
-      // 非同期で回し、応答は即返す (ポップアップを閉じてもページ側で継続する)
-      runBackup(message).catch((e) => logLine(`失敗: ${e.message}`));
-      return Promise.resolve({ ok: true, started: true });
+      if (state.running) return Promise.resolve({ ok: false, error: "実行中です" });
+      const rooms = (message.rooms && message.rooms.length) ? message.rooms : listRooms();
+      if (!rooms.length) return Promise.resolve({ ok: false, error: "ルームが見つかりませんでした" });
+      // 開始前にページ内ダイアログで対象ルームと設定を確認する
+      return showOptionsDialog(rooms, message.options || {}).then((picked) => {
+        if (!picked) return { ok: false, cancelled: true, error: "キャンセルされました" };
+        // 非同期で回し、応答は即返す (ポップアップを閉じてもページ側で継続する)
+        runBackup(picked).catch((e) => logLine(`失敗: ${e.message}`));
+        return { ok: true, started: true, rooms: picked.rooms.length };
+      });
     }
     return undefined;
   });

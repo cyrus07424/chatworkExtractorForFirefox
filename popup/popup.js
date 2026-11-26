@@ -98,7 +98,9 @@ $("start").addEventListener("click", async () => {
       },
     });
     if (res && res.ok) {
-      log(`開始しました（${rooms.length}ルーム）。進捗はページ右下の表示で確認できます。このポップアップは閉じても構いません。`);
+      log(`開始しました（${res.rooms || rooms.length}ルーム）。進捗はページ右下の表示で確認できます。このポップアップは閉じても構いません。`);
+    } else if (res && res.cancelled) {
+      log("ページ側の設定ダイアログでキャンセルされました。");
     } else {
       log(`開始できませんでした: ${(res && res.error) || "不明なエラー"}`);
     }
