@@ -56,8 +56,9 @@ $("listRooms").addEventListener("click", async () => {
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = true;
-      cb.dataset.rid = r.rid;
-      label.append(cb, document.createTextNode(` ${r.name || "(名前不明)"} [rid=${r.rid}]`));
+      cb.dataset.rid = r.rid || "";
+      cb.dataset.name = r.name || "";
+      label.append(cb, document.createTextNode(r.rid ? ` ${r.name || "(名前不明)"} [rid=${r.rid}]` : ` ${r.name || "(名前不明)"} [タブから開く]`));
       box.appendChild(label);
     }
     log(`ルーム一覧: ${discoveredRooms.length}件`);
@@ -70,7 +71,8 @@ function selectedRooms() {
   const rooms = [];
   const seen = new Set();
   document.querySelectorAll("#roomList input[type='checkbox']:checked").forEach((cb) => {
-    if (!seen.has(cb.dataset.rid)) { seen.add(cb.dataset.rid); rooms.push({ rid: cb.dataset.rid }); }
+    const key = cb.dataset.rid || ("name:" + cb.dataset.name);
+    if (!seen.has(key)) { seen.add(key); rooms.push({ rid: cb.dataset.rid || null, name: cb.dataset.name || "" }); }
   });
   for (const line of $("manualRids").value.split(/\r?\n/)) {
     const m = /(\d{3,})/.exec(line.trim());
@@ -122,5 +124,18 @@ $("stop").addEventListener("click", async () => {
     log("停止を依頼しました");
   } catch (e) {
     log(`停止依頼に失敗: ${e.message}`);
+  }
+});
+
+$("diagnose").addEventListener("click", async () => {
+  try {
+    const res = await send("cw-backup-diagnose");
+    if (res && res.ok) {
+      log("DOM診断: " + JSON.stringify(res.diagnosis, null, 2));
+    } else {
+      log(`診断に失敗: ${(res && res.error) || "応答なし"}`);
+    }
+  } catch (e) {
+    log(`診断に失敗: ${e.message}（タブの再読み込みが必要かもしれません）`);
   }
 });

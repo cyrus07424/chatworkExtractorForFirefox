@@ -123,6 +123,17 @@
         }
       });
     }
+    // 3.5) role="tab" のルーム行 (実タブ調査で確認: ルームは tab ロールで並ぶ。
+    //      名前は取れるが rid は属性からは分からないため、rid=null で返し、
+    //      開始時にタブをクリックしてハッシュから rid を確定させる)
+    document.querySelectorAll('[role="tab"]').forEach((el) => {
+      const name = (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+      if (!name) return;
+      const already = Array.from(found.values()).some((r) => r.name === name);
+      if (!already) {
+        found.set("name:" + name, { rid: null, name, via: "tab" });
+      }
+    });
     // 4) 現在開いているルーム (URLのハッシュ)
     const current = ridFromText(location.hash);
     if (current && !found.has(current)) {
@@ -234,7 +245,12 @@
       // ファイルダウンロードらしきリンクだけを対象にする
       if (!/download|file/i.test(href) || seen.has(href)) return;
       seen.add(href);
-      files.push({ mid, url: href, label: (a.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120), localPath: "", status: "未取得" });
+      const label = (a.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
+      // 実タブで確認した形式: gateway/download_file.php?bin=1&file_id=906775576&preview=0
+      // リンクテキストは "<ファイル名> (<サイズ>)" 形式
+      const fidMatch = /[?&]file_id=(\d+)/.exec(href);
+      const nameMatch = /^(.+?)\s*\(([\d.]+)\s*(KB|MB|GB|B)\)\s*$/.exec(label);
+      files.push({ mid, url: href, fileId: fidMatch ? fidMatch[1] : "", filename: nameMatch ? nameMatch[1] : "", sizeText: nameMatch ? nameMatch[2] + nameMatch[3] : "", label, localPath: "", status: "未取得" });
     });
     messageEl.querySelectorAll("[data-file-id], [data-fid]").forEach((el) => {
       const fid = el.getAttribute("data-file-id") || el.getAttribute("data-fid");
@@ -373,6 +389,46 @@
     }
   }
 
+  // ---------- DOM診断 (Firefox側で実DOMのセレクタ存在を確認するため) ----------
+  function diagnose() {
+    const q = (sel) => document.querySelectorAll(sel).length;
+    const scroller = getScroller();
+    return {
+      url: location.href,
+      hash: location.hash,
+      legacyIds: {
+        "_timeLine": !!document.querySelector("#_timeLine"),
+        "_roomTitle": !!document.querySelector("#_roomTitle"),
+        "_mainContent": !!document.querySelector("#_mainContent"),
+        "_roomListArea": !!document.querySelector("#_roomListArea"),
+      },
+      counts: {
+        "messages [data-mid][data-index]": q("#_mainContent #_timeLine [data-mid][data-index]"),
+        "any [data-mid]": q("[data-mid]"),
+        "role=tab": q('[role="tab"]'),
+        "a[href*='!rid']": q('a[href*="!rid"]'),
+        "file links": q('a[href*="download_file"]'),
+      },
+      roomTitle: (document.querySelector("#_roomTitle") || {}).textContent || "",
+      scroller: scroller ? { tag: scroller.tagName, id: scroller.id || "", scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight } : null,
+      roomsFromList: listRooms().length,
+    };
+  }
+
+  // 名前しか分からないルームを、タブのクリックで開いて rid を確定させる
+  async function openRoomByName(name) {
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    const target = tabs.find((el) => (el.textContent || "").trim().replace(/\s+/g, " ").startsWith(name.slice(0, 20)));
+    if (!target) return null;
+    target.click();
+    for (let i = 0; i < 25; i++) {
+      await sleep(400);
+      const m = /rid(\d{3,})/.exec(location.hash || "");
+      if (m) return m[1];
+    }
+    return null;
+  }
+
   // ---------- 全体実行 ----------
   async function runBackup(payload) {
     if (state.running) return { ok: false, error: "既に実行中です" };
@@ -393,7 +449,16 @@
       logLine(`対象ルーム数: ${rooms.length}`);
       for (let i = 0; i < rooms.length; i++) {
         if (state.stopRequested) { logLine("停止しました"); break; }
-        const rid = String(rooms[i].rid);
+        let rid = rooms[i].rid ? String(rooms[i].rid) : null;
+        if (!rid && rooms[i].name) {
+          logLine(`[${i + 1}/${rooms.length}] ${rooms[i].name}: タブをクリックしてルームを開きます`);
+          rid = await openRoomByName(rooms[i].name);
+          if (!rid) {
+            summaryRows.push(["", rooms[i].name, 0, 0, "タブからルームを開けませんでした"]);
+            manifest.rooms.push({ rid: "", name: rooms[i].name, messages: 0, files: 0, error: "タブからルームを開けませんでした" });
+            continue;
+          }
+        }
         logLine(`[${i + 1}/${rooms.length}] rid=${rid} を収集中...`);
         setStatus(`[${i + 1}/${rooms.length}] rid=${rid}`);
         const entry = { rid, name: "", messages: 0, files: 0, error: null };
@@ -448,6 +513,10 @@
     if (!message || !message.type) return undefined;
     if (message.type === "cw-backup-ping") {
       return Promise.resolve({ ok: true, running: state.running, status: state.status });
+    }
+    if (message.type === "cw-backup-diagnose") {
+      try { return Promise.resolve({ ok: true, diagnosis: diagnose() }); }
+      catch (e) { return Promise.resolve({ ok: false, error: e.message }); }
     }
     if (message.type === "cw-backup-list-rooms") {
       return Promise.resolve({ ok: true, rooms: listRooms() });
