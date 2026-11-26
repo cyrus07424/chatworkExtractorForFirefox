@@ -25,6 +25,7 @@
   if (window.__cwBackupCrawlerLoaded) return;
   window.__cwBackupCrawlerLoaded = true;
 
+  const ADDON_VERSION = (typeof browser !== "undefined" && browser.runtime && browser.runtime.getManifest) ? browser.runtime.getManifest().version : "?";
   const state = {
     running: false,
     stopRequested: false,
@@ -298,24 +299,58 @@
     return document.scrollingElement;
   }
 
-  async function waitForRoom(rid, timeoutMs = 15000) {
+  // ルーム切り替えの完了判定。
+  // 切り替え直後は前のルームの見出し・メッセージがDOMに残るため、
+  // 「見出しがある」だけでは完了とみなさない。ハッシュが対象ridを含み、
+  // かつ見出し文か先頭メッセージが切り替え前から変わったことを条件にする。
+  async function waitForRoomSwitch(rid, prev, timeoutMs = 15000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       if (state.stopRequested) return false;
+      const hashOk = (location.hash || "").includes(`rid${rid}`);
       const titleEl = document.querySelector("#_roomTitle");
-      const hasMessages = document.querySelector("#_mainContent #_timeLine [data-mid]");
-      if (titleEl && titleEl.textContent.trim() && hasMessages) return true;
-      if (titleEl && titleEl.textContent.trim() && Date.now() - start > 5000) return true; // メッセージ0件のルーム
+      const title = titleEl ? titleEl.textContent.trim() : "";
+      const firstMsg = document.querySelector("#_mainContent #_timeLine [data-mid]");
+      const firstMid = firstMsg ? firstMsg.getAttribute("data-mid") : null;
+      if (hashOk && title) {
+        const changed = title !== prev.title || (firstMid && prev.firstMid && firstMid !== prev.firstMid) || !prev.firstMid;
+        if (changed && firstMsg) return true;
+        // 同名ルーム等で見た目が変わらない場合の救済: 一定時間経過しメッセージがあれば完了扱い
+        if (Date.now() - start > 6000 && firstMsg) return true;
+        // メッセージ0件のルーム: 見出しが変わっていれば完了
+        if (changed && Date.now() - start > 5000) return true;
+      }
       await sleep(400);
     }
     return false;
   }
 
   // ---------- 1ルーム分の収集 (スクロールループ) ----------
-  async function crawlRoom(rid, options) {
-    // Playwright版と同じURL形式
-    location.hash = `#!rid${rid}-1`;
-    const ok = await waitForRoom(rid);
+  async function crawlRoom(rid, options, roomName) {
+    // 切り替え前の状態を記録 (完了判定に使う)
+    const prevTitleEl = document.querySelector("#_roomTitle");
+    const prevFirst = document.querySelector("#_mainContent #_timeLine [data-mid]");
+    const prev = {
+      rid: ((/rid(\d{3,})/.exec(location.hash || "") || [])[1]) || null,
+      title: prevTitleEl ? prevTitleEl.textContent.trim() : "",
+      firstMid: prevFirst ? prevFirst.getAttribute("data-mid") : null,
+    };
+    let ok = false;
+    if (prev.rid === String(rid)) {
+      ok = true; // 既に対象ルームを開いている
+    } else {
+      // Playwright版と同じURL形式
+      location.hash = `#!rid${rid}-1`;
+      ok = await waitForRoomSwitch(rid, prev);
+      if (!ok && roomName) {
+        // ハッシュ遷移で切り替わらなかった場合はタブのクリックでも試す
+        logLine(`  ハッシュ遷移で切り替わらなかったため、タブのクリックで開き直します`);
+        const clickedRid = await openRoomByName(roomName);
+        if (clickedRid) {
+          ok = await waitForRoomSwitch(rid, prev, 8000) || clickedRid === String(rid);
+        }
+      }
+    }
     if (!ok) logLine(`  ルームの読み込みを確認できませんでした (rid=${rid})。今見えている範囲で収集します`);
 
     const titleEl = document.querySelector("#_roomTitle");
@@ -471,7 +506,7 @@
       }).join("");
       modal.innerHTML = `
       <div style="background:#fff;color:#222;width:min(560px,94vw);max-height:88vh;overflow:auto;border-radius:10px;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.4)">
-        <div style="font-size:16px;font-weight:bold;margin-bottom:6px">Chatwork バックアップ設定</div>
+        <div style="font-size:16px;font-weight:bold;margin-bottom:6px">Chatwork バックアップ設定 <span style="font-size:11px;color:#888">v${ADDON_VERSION}</span></div>
         <div style="font-size:12px;color:#666;margin-bottom:10px">バックアップするルームと収集オプションを選んで「開始」を押してください。過去ログは各ルームの最古まで自動で遡ります。</div>
         <div style="font-weight:bold;margin:8px 0 4px">対象ルーム (${rooms.length}件)</div>
         <input type="text" id="__cwRoomFilter" placeholder="ルーム名で絞り込み" style="width:100%;box-sizing:border-box;padding:6px;margin-bottom:6px">
@@ -571,6 +606,7 @@
     const manifest = { started_at: new Date().toISOString(), source: "chatwork-tab-crawler", rooms: [] };
 
     try {
+      logLine(`Chatwork tab crawler v${ADDON_VERSION}`);
       logLine(`対象ルーム数: ${rooms.length}`);
       for (let i = 0; i < rooms.length; i++) {
         if (state.stopRequested) { logLine("停止しました"); break; }
@@ -589,7 +625,7 @@
         const entry = { rid, name: "", messages: 0, files: 0, error: null };
         manifest.rooms.push(entry);
         try {
-          const result = await crawlRoom(rid, options);
+          const result = await crawlRoom(rid, options, rooms[i].name || "");
           entry.name = result.roomTitle;
           entry.messages = result.messages.length;
           entry.files = result.files.length;
