@@ -1,0 +1,52 @@
+name: Build and release Firefox add-on
+
+# main へ push されるたびに .xpi をビルドし、Releases の "latest" を作り直す。
+# バージョン別のリリースは作らない (常に最新版1個だけ)。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-latest
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate manifest and JavaScript syntax
+        run: |
+          python3 -m json.tool manifest.json > /dev/null
+          for f in $(find popup lib content -name '*.js' -type f); do
+            node --check "$f"
+          done
+
+      - name: Build .xpi
+        run: |
+          mkdir -p dist
+          # アドオンとして必要なファイルだけを、manifest.json がルートになる形で固める
+          zip -r dist/chatwork-extractor-for-firefox.xpi manifest.json popup lib content
+          unzip -l dist/chatwork-extractor-for-firefox.xpi
+
+      - name: Replace the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 既存の latest リリースとタグを消してから作り直すことで、
+          # リリースが常に1個 (最新) だけになるようにする
+          gh release delete latest --yes --cleanup-tag || true
+          # タグ削除の反映待ち (初回は存在しないため失敗を許容した直後でも続行する)
+          sleep 3
+          gh release create latest \
+            dist/chatwork-extractor-for-firefox.xpi \
+            --title "Latest" \
+            --notes "自動ビルド: ${{ github.sha }} / ${{ github.event.head_commit.message }}" \
+            --target "${{ github.sha }}"
