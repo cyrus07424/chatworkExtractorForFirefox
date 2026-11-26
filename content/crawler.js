@@ -324,32 +324,47 @@
 
     const collected = new Map();
     const files = [];
-    const scroller = getScroller();
     const maxLoops = options.maxLoops || 200;
     const noNewLimit = options.noNewLimit || 3;
     let noNewCount = 0;
 
+    // 実験で確認した読み込み仕様 (2026-11-26, 実タブ):
+    // - 履歴は約40件ずつのチャンクで、上方向スクロールで追加読み込みされる
+    // - 最上部に到達していないスクロールでは件数が増えないため、
+    //   「増えない=完了」は最上部 (scrollTop≒0) のときに限って数える
+    // - Loading表示は常駐して消えないため完了判定には使えない
     for (let loop = 1; loop <= maxLoops; loop++) {
       if (state.stopRequested) break;
-      // Playwright版の別スレッド相当: 上→下へスクロールして読み込みを促す
-      try {
-        if (scroller) {
-          scroller.scrollTo(0, 0);
-          await sleep(options.waitMs || 900);
-          scroller.scrollTo(0, scroller.scrollHeight);
-        }
-      } catch (_) { /* スクロール対象が差し替わった場合は次ループで再取得 */ }
-      await sleep(300);
-      const added = collectVisibleMessages(collected, files);
-      setStatus(`${roomTitle}: ${collected.size}件収集済み (ループ ${loop})`);
-      if (added === 0) {
-        noNewCount++;
-        if (noNewCount >= noNewLimit) break;
-      } else {
-        noNewCount = 0;
-      }
       // スクローラーはDOM差し替えで変わることがあるため毎回取り直す
-      // (次ループ冒頭の getScroller 再取得は collect 後に行う簡易対応)
+      const sc = getScroller();
+      try {
+        if (sc) {
+          sc.scrollTo(0, 0);
+          const first = document.querySelector("#_mainContent #_timeLine [data-mid][data-index]");
+          if (first) first.scrollIntoView({ block: "start" });
+          sc.scrollTo(0, 0);
+        }
+      } catch (_) { /* 次ループで再取得 */ }
+      await sleep(options.waitMs || 900);
+      const added = collectVisibleMessages(collected, files);
+      const scNow = getScroller();
+      const atTop = scNow ? scNow.scrollTop <= 2 : false;
+      setStatus(`${roomTitle}: ${collected.size}件収集済み (ループ ${loop})`);
+      if (added > 0) {
+        noNewCount = 0;
+      } else if (atTop) {
+        noNewCount++;
+        // 最上部で上下に少し揺らして追加読み込みを再刺激してから数える
+        try {
+          if (scNow) {
+            scNow.scrollTo(0, 400);
+            await sleep(250);
+            scNow.scrollTo(0, 0);
+          }
+        } catch (_) { /* noop */ }
+        if (noNewCount >= noNewLimit) break;
+      }
+      // 最上部に到達していない場合は完了判定に数えない (次ループで再度最上部へ)
     }
     const messages = Array.from(collected.values()).sort((a, b) => {
       if (a.tm !== null && b.tm !== null && a.tm !== b.tm) return a.tm - b.tm;
@@ -416,15 +431,26 @@
   }
 
   // 名前しか分からないルームを、タブのクリックで開いて rid を確定させる
+  // 実験で確認: 1回のクリックで切り替わらないことがあるため、ハッシュが
+  // 「クリック前と違う rid」に変わるまで最大3回クリックを再試行する。
+  // 既にそのルームを開いている場合は見出し一致で即確定させる。
   async function openRoomByName(name) {
     const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
     const target = tabs.find((el) => (el.textContent || "").trim().replace(/\s+/g, " ").startsWith(name.slice(0, 20)));
     if (!target) return null;
-    target.click();
-    for (let i = 0; i < 25; i++) {
-      await sleep(400);
-      const m = /rid(\d{3,})/.exec(location.hash || "");
-      if (m) return m[1];
+    const prevRid = ((/rid(\d{3,})/.exec(location.hash || "") || [])[1]) || null;
+    if (prevRid) {
+      const titleEl = document.querySelector("#_roomTitle") || document.querySelector("h1");
+      const cur = titleEl ? titleEl.textContent.trim().replace(/\s+/g, " ") : "";
+      if (cur && cur.startsWith(name.slice(0, 20))) return prevRid;
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      target.click();
+      for (let i = 0; i < 20; i++) {
+        await sleep(400);
+        const m = /rid(\d{3,})/.exec(location.hash || "");
+        if (m && m[1] !== prevRid) return m[1];
+      }
     }
     return null;
   }
@@ -461,7 +487,7 @@
           <label>メッセージのJSONも出力する</label><input type="checkbox" id="__cwOptJson" ${defaults.includeJson !== false ? "checked" : ""}>
           <label>終了後に元のルームへ戻る</label><input type="checkbox" id="__cwOptRestore" ${defaults.restoreRoom !== false ? "checked" : ""}>
           <label>スクロール後の待機 (ms)</label><input type="number" id="__cwOptWait" value="${defaults.waitMs || 900}" min="300" step="100" style="width:90px">
-          <label>新規が増えない回数で完了とみなす</label><input type="number" id="__cwOptStall" value="${defaults.noNewLimit || 3}" min="1" max="20" style="width:90px">
+          <label>最上部で新規が増えない回数で完了とみなす</label><input type="number" id="__cwOptStall" value="${defaults.noNewLimit || 3}" min="1" max="20" style="width:90px">
           <label>最大ループ回数 (安全上限)</label><input type="number" id="__cwOptLoops" value="${defaults.maxLoops || 200}" min="5" style="width:90px">
         </div>
         <div id="__cwDlgError" style="color:#c00;font-size:12px;min-height:16px;margin-top:8px"></div>
