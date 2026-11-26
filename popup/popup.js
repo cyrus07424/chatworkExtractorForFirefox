@@ -141,3 +141,12 @@ $("diagnose").addEventListener("click", async () => {
     log(`診断に失敗: ${e.message}（タブの再読み込みが必要かもしれません）`);
   }
 });
+
+// ビルド情報 (コミットハッシュ) をフッターに表示
+(() => {
+  const el = document.getElementById("buildInfo");
+  if (el) {
+    const info = window.__CW_BUILD_INFO__ || {};
+    el.textContent = `build: ${info.commit || "dev"}${info.builtAt ? " / " + info.builtAt : ""}`;
+  }
+})();

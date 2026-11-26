@@ -26,6 +26,8 @@
   window.__cwBackupCrawlerLoaded = true;
 
   const ADDON_VERSION = (typeof browser !== "undefined" && browser.runtime && browser.runtime.getManifest) ? browser.runtime.getManifest().version : "?";
+  const BUILD_COMMIT = (window.__CW_BUILD_INFO__ && window.__CW_BUILD_INFO__.commit) || "dev";
+  const VERSION_LABEL = `v${ADDON_VERSION} (${BUILD_COMMIT})`;
   const state = {
     running: false,
     stopRequested: false,
@@ -506,7 +508,7 @@
       }).join("");
       modal.innerHTML = `
       <div style="background:#fff;color:#222;width:min(560px,94vw);max-height:88vh;overflow:auto;border-radius:10px;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.4)">
-        <div style="font-size:16px;font-weight:bold;margin-bottom:6px">Chatwork バックアップ設定 <span style="font-size:11px;color:#888">v${ADDON_VERSION}</span></div>
+        <div style="font-size:16px;font-weight:bold;margin-bottom:6px">Chatwork バックアップ設定 <span style="font-size:11px;color:#888">${VERSION_LABEL}</span></div>
         <div style="font-size:12px;color:#666;margin-bottom:10px">バックアップするルームと収集オプションを選んで「開始」を押してください。過去ログは各ルームの最古まで自動で遡ります。</div>
         <div style="font-weight:bold;margin:8px 0 4px">対象ルーム (${rooms.length}件)</div>
         <input type="text" id="__cwRoomFilter" placeholder="ルーム名で絞り込み" style="width:100%;box-sizing:border-box;padding:6px;margin-bottom:6px">
@@ -606,7 +608,7 @@
     const manifest = { started_at: new Date().toISOString(), source: "chatwork-tab-crawler", rooms: [] };
 
     try {
-      logLine(`Chatwork tab crawler v${ADDON_VERSION}`);
+      logLine(`Chatwork tab crawler ${VERSION_LABEL}`);
       logLine(`対象ルーム数: ${rooms.length}`);
       for (let i = 0; i < rooms.length; i++) {
         if (state.stopRequested) { logLine("停止しました"); break; }

@@ -29,6 +29,14 @@ jobs:
             node --check "$f"
           done
 
+      - name: Stamp build info (commit hash)
+        run: |
+          SHORT=$(git rev-parse --short HEAD)
+          FULL=$(git rev-parse HEAD)
+          BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          printf 'window.__CW_BUILD_INFO__ = { commit: "%s", commitFull: "%s", builtAt: "%s" };\n' "$SHORT" "$FULL" "$BUILT" > lib/buildInfo.js
+          cat lib/buildInfo.js
+
       - name: Build .xpi
         run: |
           mkdir -p dist

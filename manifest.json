@@ -14,6 +14,7 @@
       "js": [
         "lib/zipWriter.js",
         "lib/csv.js",
+        "lib/buildInfo.js",
         "content/crawler.js"
       ],
       "matches": [
@@ -32,5 +33,5 @@
     "downloads",
     "storage"
   ],
-  "version": "0.6.0"
+  "version": "0.6.1"
 }
