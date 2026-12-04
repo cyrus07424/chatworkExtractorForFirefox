@@ -124,8 +124,7 @@
         }
       });
     }
-    // 3.5) role="tab" のルーム行 (ルームは tab ロールで並ぶ。
-    //      名前は取れるが rid は属性からは分からないため、rid=null で返し、
+    // 3.5) role="tab" のルーム行 (rid が取れない場合は rid=null で返し、
     //      開始時にタブをクリックしてハッシュから rid を確定させる)
     document.querySelectorAll('[role="tab"]').forEach((el) => {
       const name = (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
@@ -247,7 +246,7 @@
       if (!/download|file/i.test(href) || seen.has(href)) return;
       seen.add(href);
       const label = (a.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
-      // 実タブで確認した形式: gateway/download_file.php?bin=1&file_id=906775576&preview=0
+      // ダウンロードリンクの形式: gateway/download_file.php?bin=1&file_id=<数値>&preview=0
       // リンクテキストは "<ファイル名> (<サイズ>)" 形式
       const fidMatch = /[?&]file_id=(\d+)/.exec(href);
       const nameMatch = /^(.+?)\s*\(([\d.]+)\s*(KB|MB|GB|B)\)\s*$/.exec(label);
@@ -299,10 +298,7 @@
     return document.scrollingElement;
   }
 
-  // ルーム切り替えの完了判定。
-  // 切り替え直後は前のルームの見出し・メッセージがDOMに残るため、
-  // 「見出しがある」だけでは完了とみなさない。ハッシュが対象ridを含み、
-  // かつ見出し文か先頭メッセージが切り替え前から変わったことを条件にする。
+  // ルーム切り替えの完了判定 (見出しと先頭メッセージの変化で判定する)
   async function waitForRoomSwitch(rid, prev, timeoutMs = 15000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
@@ -363,11 +359,7 @@
     const noNewLimit = options.noNewLimit || 3;
     let noNewCount = 0;
 
-    // 読み込み仕様:
-    // - 履歴は約40件ずつのチャンクで、上方向スクロールで追加読み込みされる
-    // - 最上部に到達していないスクロールでは件数が増えないため、
-    //   「増えない=完了」は最上部 (scrollTop≒0) のときに限って数える
-    // - Loading表示は常駐して消えないため完了判定には使えない
+    // 最上部に到達した状態でのみ「新規なし」を完了判定に数える
     for (let loop = 1; loop <= maxLoops; loop++) {
       if (state.stopRequested) break;
       // スクローラーはDOM差し替えで変わることがあるため毎回取り直す
@@ -466,9 +458,6 @@
   }
 
   // 名前しか分からないルームを、タブのクリックで開いて rid を確定させる
-  // 1回のクリックで切り替わらないことがあるため、ハッシュが
-  // 「クリック前と違う rid」に変わるまで最大3回クリックを再試行する。
-  // 既にそのルームを開いている場合は見出し一致で即確定させる。
   async function openRoomByName(name) {
     const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
     const target = tabs.find((el) => (el.textContent || "").trim().replace(/\s+/g, " ").startsWith(name.slice(0, 20)));
