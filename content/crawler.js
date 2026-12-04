@@ -2,22 +2,20 @@
 /*
  * Chatwork タブのクローラー (コンテンツスクリプト)。
  *
- * 元にした Playwright 版 mains.DownloadAllChatLogs の処理:
+ * 処理概要:
  *  - ルームURLは https://www.chatwork.com/#!rid<room_id>-1 形式で開く
- *  - 別スレッドでタイムラインを一番上→一番下へスクロールし続けて履歴を読み込ませる
+ *  - タイムラインを最上部へスクロールし続けて過去の履歴を追加読み込みさせる
  *  - メッセージは #_mainContent #_timeLine [data-mid][data-index] を全て拾う
  *  - 各メッセージから data-mid / data-index / data-deleted / data-bookmarked、
  *    投稿者 [data-testid='timeline_user-name']、時刻 [data-tm]、
  *    本文 pre 直下の要素群 (data-cwtag / data-cwopen / data-cwclose / class) を解釈する
  *  - ルーム名は #_roomTitle
- *
- * アドオン版の変更点:
- *  - 実行主体をページ側 (このスクリプト) に置く。ポップアップを閉じても処理は続く
+ *  - 実行主体はページ側 (このスクリプト)。ポップアップを閉じても処理は続く
  *  - 進捗はページ右下のオーバーレイに表示し、停止ボタンもそこに置く
- *  - スクロール収集は「上→下→新規midが増えたか」を1ループとし、
- *    新規が規定回数連続で増えなければそのルームは完了とする
+ *  - スクロール収集は「最上部へスクロール→新規midが増えたか」を1ループとし、
+ *    最上部で新規が規定回数連続で増えなければそのルームは完了とする
  *  - 出力は ZIP (ルーム別 messages.csv/json + files/)。ダウンロードもページ側で実行する
- *  - リッチテキストの色付け (Excelのフォント装飾) は再現せず、プレーンテキスト化する。
+ *  - リッチテキストの色付け等の装飾は再現せず、プレーンテキスト化する。
  *    [TO ALL] / [TO] / [RE <mid>] / 引用の "> " / [info] 等のマーカーは本文に残す
  */
 
@@ -126,7 +124,7 @@
         }
       });
     }
-    // 3.5) role="tab" のルーム行 (実タブ調査で確認: ルームは tab ロールで並ぶ。
+    // 3.5) role="tab" のルーム行 (ルームは tab ロールで並ぶ。
     //      名前は取れるが rid は属性からは分からないため、rid=null で返し、
     //      開始時にタブをクリックしてハッシュから rid を確定させる)
     document.querySelectorAll('[role="tab"]').forEach((el) => {
@@ -146,7 +144,7 @@
     return Array.from(found.values());
   }
 
-  // ---------- メッセージ抽出 (Playwright版の解釈をプレーンテキスト化) ----------
+  // ---------- メッセージ抽出 (タグを解釈してプレーンテキスト化) ----------
   function normalizeNFKC(text) {
     return (text || "").normalize("NFKC");
   }
@@ -196,7 +194,7 @@
             appendLineStart("[RE]");
           }
         } else if (cwtag.startsWith("[preview")) {
-          // NOP (Playwright版と同じ)
+          // NOP
         } else if (cwtag.startsWith("http")) {
           appendLineStart(cwtag);
         } else if (innerText) {
@@ -220,7 +218,7 @@
         return;
       }
 
-      // ボタン等のUIテキストを本文から除く (Playwright版の FIXME 対応)
+      // ボタン等のUIテキストを本文から除く
       el.querySelectorAll("button").forEach((b) => {
         const bt = normalizeNFKC(b.innerText || "");
         if (bt) innerText = innerText.split(bt).join("");
@@ -341,7 +339,7 @@
     if (prev.rid === String(rid)) {
       ok = true; // 既に対象ルームを開いている
     } else {
-      // Playwright版と同じURL形式
+      // ルームを開くURL形式
       location.hash = `#!rid${rid}-1`;
       ok = await waitForRoomSwitch(rid, prev);
       if (!ok && roomName) {
@@ -365,7 +363,7 @@
     const noNewLimit = options.noNewLimit || 3;
     let noNewCount = 0;
 
-    // 実験で確認した読み込み仕様 (2026-11-26, 実タブ):
+    // 読み込み仕様:
     // - 履歴は約40件ずつのチャンクで、上方向スクロールで追加読み込みされる
     // - 最上部に到達していないスクロールでは件数が増えないため、
     //   「増えない=完了」は最上部 (scrollTop≒0) のときに限って数える
@@ -468,7 +466,7 @@
   }
 
   // 名前しか分からないルームを、タブのクリックで開いて rid を確定させる
-  // 実験で確認: 1回のクリックで切り替わらないことがあるため、ハッシュが
+  // 1回のクリックで切り替わらないことがあるため、ハッシュが
   // 「クリック前と違う rid」に変わるまで最大3回クリックを再試行する。
   // 既にそのルームを開いている場合は見出し一致で即確定させる。
   async function openRoomByName(name) {

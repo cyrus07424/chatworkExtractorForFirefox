@@ -23,7 +23,7 @@
       "run_at": "document_idle"
     }
   ],
-  "description": "Chatworkのタブをクローリングしてトークルームをバックアップします。Playwright版 DownloadAllChatLogs のDOM収集方式がベースです。",
+  "description": "Chatworkのタブをクローリングしてトークルームをバックアップします。",
   "manifest_version": 2,
   "name": "Chatwork Room Backup (Crawler)",
   "permissions": [
@@ -33,5 +33,5 @@
     "downloads",
     "storage"
   ],
-  "version": "0.6.1"
+  "version": "0.6.2"
 }
